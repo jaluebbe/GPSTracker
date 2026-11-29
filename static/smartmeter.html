@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+
+<head>
+    <meta charset="utf-8">
+    <title>Smart Meter</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        body {
+            font-family: Verdana, Geneva, Arial, sans-serif;
+            font-size: 16px;
+            margin: 8px;
+        }
+
+        table,
+        th,
+        td {
+            border: 1px solid black;
+            border-collapse: collapse;
+            padding: 2px 6px;
+        }
+
+        td {
+            text-align: center;
+        }
+
+        td.phase {
+            border-left: 6px solid black;
+            text-align: left;
+        }
+
+        #controls {
+            margin-bottom: 4px;
+        }
+
+        #controls label {
+            margin-left: 12px;
+            white-space: nowrap;
+        }
+
+        #chart {
+            width: 100%;
+            height: 360px;
+        }
+    </style>
+</head>
+
+<body>
+    <table style="width:100%">
+        <tr>
+            <th style="width: 16%"></th>
+            <th>Voltage (V)</th>
+            <th>Current (A)</th>
+            <th>Power (W)</th>
+            <th>Peak, 3 min (W)</th>
+        </tr>
+        <tr>
+            <td class="phase" style="border-left-color: #1b9e77">L1</td>
+            <td id="voltage1">-</td>
+            <td id="current1">-</td>
+            <td id="power1">-</td>
+            <td id="peak1">-</td>
+        </tr>
+        <tr>
+            <td class="phase" style="border-left-color: #d95f02">L2</td>
+            <td id="voltage2">-</td>
+            <td id="current2">-</td>
+            <td id="power2">-</td>
+            <td id="peak2">-</td>
+        </tr>
+        <tr>
+            <td class="phase" style="border-left-color: #7570b3">L3</td>
+            <td id="voltage3">-</td>
+            <td id="current3">-</td>
+            <td id="power3">-</td>
+            <td id="peak3">-</td>
+        </tr>
+        <tr>
+            <td class="phase" style="border-left-color: #000000">Total</td>
+            <td></td>
+            <td></td>
+            <td id="power">-</td>
+            <td></td>
+        </tr>
+    </table>
+    <br>
+    <table style="width:100%">
+        <tr>
+            <th colspan="3">Energy of selected day (kWh)</th>
+        </tr>
+        <tr>
+            <td id="energyLabel">total</td>
+            <td>heater (est.)</td>
+            <td>motor (est.)</td>
+        </tr>
+        <tr>
+            <td id="energy">-</td>
+            <td id="energyHeater">-</td>
+            <td id="energyMotor">-</td>
+        </tr>
+    </table>
+    <br>
+    <div id="controls">
+        <select id="dataset" onchange="loadDataset();"></select>
+        <label><input type="checkbox" id="showPeaks" onchange="draw();"> show peaks</label>
+        <label><input type="checkbox" id="hideHeater" onchange="updateStats(); draw();"> hide heater (L3)</label>
+    </div>
+    <div id="chart"></div>
+    <script src="plotly-gl3d-2.11.1.min.js"></script>
+    <script>
+        const SERIES = [
+            ["power", "total", "#000000", 2],
+            ["powerL1", "L1", "#1b9e77", 1],
+            ["powerL2", "L2", "#d95f02", 1],
+            ["powerL3", "L3", "#7570b3", 1],
+        ];
+        let rows = [];
+
+        function fmt(x) {
+            return Math.round(x).toString();
+        }
+
+        const recent = [];
+
+        function showCurrent(d) {
+            const net = d.power - d.powerProduction;
+            const now = Date.now();
+            recent.push([now, d.powerL1, d.powerL2, d.powerL3]);
+            while (recent[0][0] < now - 180000) recent.shift();
+            document.getElementById("power").textContent = fmt(net);
+            [1, 2, 3].forEach((i) => {
+                document.getElementById("voltage" + i).textContent = d["voltagePhase" + i].toFixed(1);
+                document.getElementById("current" + i).textContent = d["currentL" + i].toFixed(2);
+                document.getElementById("power" + i).textContent = fmt(d["powerL" + i]);
+                document.getElementById("peak" + i).textContent =
+                    fmt(Math.max(...recent.map((r) => r[i])));
+            });
+        }
+
+        function connect() {
+            const ws = new WebSocket((window.location.protocol === "https:" ? "wss://" : "ws://") + window.location.host + "/ws/smart_meter");
+            ws.onmessage = (event) => showCurrent(JSON.parse(event.data));
+            ws.onclose = () => setTimeout(connect, 5000);
+        }
+
+        async function listDatasets() {
+            const select = document.getElementById("dataset");
+            const items = [];
+            for (const archived of [false, true]) {
+                const url = "/api/" + (archived ? "archived" : "available") + "_datasets?category=smartmeter";
+                try {
+                    const names = await (await fetch(url)).json();
+                    names.forEach((name) => items.push({ name: name, archived: archived }));
+                } catch (e) { }
+            }
+            items.sort((a, b) => b.name.split("_").pop().localeCompare(a.name.split("_").pop()));
+            items.forEach((item) => {
+                const option = document.createElement("option");
+                option.value = JSON.stringify(item);
+                option.textContent = item.name.split("_").slice(1).join(" ") + (item.archived ? " (archive)" : "");
+                select.appendChild(option);
+            });
+            if (items.length) loadDataset();
+        }
+
+        async function loadDataset() {
+            const item = JSON.parse(document.getElementById("dataset").value);
+            const url = "/api/dataset/" + item.name + ".json" + (item.archived ? "?from_archive=true" : "");
+            rows = await (await fetch(url)).json();
+            splitLoads();
+            updateStats();
+            draw();
+        }
+
+        function percentile(values, q) {
+            const sorted = values.slice().sort((a, b) => a - b);
+            return sorted[Math.floor(q * (sorted.length - 1))];
+        }
+
+        // The motor loads all phases equally, the heater only L3. Base loads
+        // are taken as the 5th percentile of each phase.
+        function splitLoads() {
+            if (!rows.length) return;
+            const base = ["powerL1", "powerL2", "powerL3"].map(
+                (key) => percentile(rows.map((r) => r[key]), 0.05));
+            rows.forEach((r) => {
+                const motor = (Math.max(r.powerL1 - base[0], 0) + Math.max(r.powerL2 - base[1], 0)) / 2;
+                r._motor = 3 * motor;
+                r._heater = Math.max(r.powerL3 - base[2] - motor, 0);
+            });
+        }
+
+        function hideHeater() {
+            return document.getElementById("hideHeater").checked;
+        }
+
+        function netPower(r) {
+            return r.power - (r.powerProduction || 0) - (hideHeater() ? r._heater : 0);
+        }
+
+        function updateStats() {
+            if (!rows.length) return;
+            // Energy from 15 s records.
+            const interval = 15;
+            const toKwh = (values) => values.reduce((a, b) => a + b, 0) * interval / 3600 / 1000;
+            document.getElementById("energy").textContent = toKwh(rows.map(netPower)).toFixed(2);
+            document.getElementById("energyLabel").textContent = hideHeater() ? "total without heater" : "total";
+            document.getElementById("energyHeater").textContent = toKwh(rows.map((r) => r._heater)).toFixed(2);
+            document.getElementById("energyMotor").textContent = toKwh(rows.map((r) => r._motor)).toFixed(2);
+        }
+
+        function seriesValue(r, key) {
+            if (key === "_motor") return r._motor;
+            const base = key.replace(/Max$/, "");
+            if (hideHeater() && (base === "power" || base === "powerL3")) {
+                return r[key] === undefined ? undefined : r[key] - r._heater;
+            }
+            return r[key];
+        }
+
+        function draw() {
+            const series = SERIES.slice();
+            if (hideHeater()) series.push(["_motor", "motor (est.)", "#d62728", 2, "dot"]);
+            if (document.getElementById("showPeaks").checked) {
+                SERIES.filter(([key]) => key !== "power").forEach(([key, name, color]) => {
+                    if (rows.some((r) => r[key + "Max"] !== undefined)) {
+                        series.push([key + "Max", name + " peak", color, 1, "dash", name]);
+                    }
+                });
+            }
+            const traces = series.map(([key, name, color, width, dash, group]) => {
+                const x = [], y = [];
+                rows.forEach((r, i) => {
+                    // Insert a gap marker where data is missing.
+                    if (i > 0 && r.utc - rows[i - 1].utc > 60) {
+                        x.push(new Date((rows[i - 1].utc + 15) * 1000));
+                        y.push(null);
+                    }
+                    x.push(new Date(r.utc * 1000));
+                    y.push(seriesValue(r, key));
+                });
+                return {
+                    x: x, y: y, name: name, type: "scatter", mode: "lines",
+                    legendgroup: group || name, showlegend: !group,
+                    line: { color: color, width: width, dash: dash || "solid" },
+                    hovertemplate: "%{y:.0f} W",
+                };
+            });
+            const layout = {
+                hovermode: "x unified",
+                font: { size: 14 },
+                margin: { t: 60, r: 10 },
+                legend: { orientation: "h", y: 1, yanchor: "bottom" },
+                xaxis: { automargin: true, type: "date" },
+                yaxis: { automargin: true, rangemode: "tozero", title: { text: "power [W]" } },
+            };
+            Plotly.react("chart", traces, layout, { responsive: true });
+        }
+
+        connect();
+        listDatasets();
+    </script>
+</body>
+
+</html>

@@ -1,0 +1,15 @@
+[Unit]
+Description=Smart meter reader
+After=redis-server.service
+
+[Service]
+Type=simple
+User=gpstracker
+Restart=on-failure
+RestartSec=5
+WorkingDirectory=/home/gpstracker/GPSTracker/gps_tracker
+# Shelly address and generation are read from /home/gpstracker/gps_config.json.
+ExecStart=/home/gpstracker/GPSTracker/gps_tracker/smartmeter.py
+
+[Install]
+WantedBy=multi-user.target
