@@ -14,11 +14,12 @@ class PressureLogger:
         self.pressure_data = None
         self.old_pressure = 0
         self.old_pressure_utc = 0
+        self.last_p_utc = 0
         self.log_altitude = True
         self.log_pressure = True
         self.log_pressure_minutes = {0, 10, 20, 30, 40, 50}
         self._pubsub = self.redis_connection.pubsub()
-        self._pubsub.subscribe(["barometer", "transfer_data"])
+        self._pubsub.subscribe(["barometer", "imu_barometer", "transfer_data"])
 
     def process_transfer_data(self, data):
         if "pressure" not in data:
@@ -28,7 +29,7 @@ class PressureLogger:
             self.old_pressure_utc = data["utc"]
 
     def log_pressure_data(self, data):
-        key = f"pressure:{data['p_hostname']}:{time.strftime('%Y%m')}"
+        key = f"pressure:{data['hostname']}:{time.strftime('%Y%m')}"
         self.redis_connection.lpush(key, json.dumps(data))
 
     def log_altitude_data(self, data):
@@ -45,6 +46,10 @@ class PressureLogger:
         if item["channel"] == "transfer_data":
             self.process_transfer_data(data)
             return
+        # imu_barometer repeats each barometer reading; use every one once.
+        if data["p_utc"] <= self.last_p_utc:
+            return
+        self.last_p_utc = data["p_utc"]
         utc = data["p_utc"]
         utc_ceil_minute = utc - utc % 60 + 60
         if self.buffer_time is None:
@@ -91,7 +96,6 @@ class PressureLogger:
     def run(self):
         for item in self._pubsub.listen():
             self.process_message(item)
-            time.sleep(0.05)
 
 
 if __name__ == "__main__":
