@@ -24,6 +24,20 @@
             text-align: center;
         }
 
+        td.phase {
+            border-left: 6px solid black;
+            text-align: left;
+        }
+
+        #controls {
+            margin-bottom: 4px;
+        }
+
+        #controls label {
+            margin-left: 12px;
+            white-space: nowrap;
+        }
+
         #chart {
             width: 100%;
             height: 360px;
@@ -34,43 +48,63 @@
 <body>
     <table style="width:100%">
         <tr>
-            <td style="width: 50%">current power (W)</td>
-            <td style="width: 50%"><span id="power">-</span></td>
+            <th style="width: 16%"></th>
+            <th>Voltage (V)</th>
+            <th>Current (A)</th>
+            <th>Power (W)</th>
+            <th>Peak, 3 min (W)</th>
         </tr>
         <tr>
-            <td>peak L1 / L2 / L3, last 3 min (W)</td>
-            <td><span id="peakPhases">-</span></td>
+            <td class="phase" style="border-left-color: #1b9e77">L1</td>
+            <td id="voltage1">-</td>
+            <td id="current1">-</td>
+            <td id="power1">-</td>
+            <td id="peak1">-</td>
         </tr>
         <tr>
-            <td>L1 / L2 / L3 (W)</td>
-            <td><span id="phases">-</span></td>
+            <td class="phase" style="border-left-color: #d95f02">L2</td>
+            <td id="voltage2">-</td>
+            <td id="current2">-</td>
+            <td id="power2">-</td>
+            <td id="peak2">-</td>
         </tr>
         <tr>
-            <td>energy of selected day (kWh)</td>
-            <td><span id="energy">-</span></td>
+            <td class="phase" style="border-left-color: #7570b3">L3</td>
+            <td id="voltage3">-</td>
+            <td id="current3">-</td>
+            <td id="power3">-</td>
+            <td id="peak3">-</td>
         </tr>
         <tr>
-            <td>average / max. power (W)</td>
-            <td><span id="stats">-</span></td>
-        </tr>
-        <tr>
-            <td>heater / motor energy (kWh, est.)</td>
-            <td><span id="split">-</span></td>
-        </tr>
-        <tr>
-            <td>show peaks (15 s max.)</td>
-            <td><input type="checkbox" id="showPeaks" onchange="draw();"></td>
-        </tr>
-        <tr>
-            <td>hide heater (L3)</td>
-            <td><input type="checkbox" id="hideHeater" onchange="updateStats(); draw();"></td>
-        </tr>
-        <tr>
-            <td>dataset</td>
-            <td><select id="dataset" onchange="loadDataset();"></select></td>
+            <td class="phase" style="border-left-color: #000000">Total</td>
+            <td></td>
+            <td></td>
+            <td id="power">-</td>
+            <td></td>
         </tr>
     </table>
     <br>
+    <table style="width:100%">
+        <tr>
+            <th colspan="3">Energy of selected day (kWh)</th>
+        </tr>
+        <tr>
+            <td id="energyLabel">total</td>
+            <td>heater (est.)</td>
+            <td>motor (est.)</td>
+        </tr>
+        <tr>
+            <td id="energy">-</td>
+            <td id="energyHeater">-</td>
+            <td id="energyMotor">-</td>
+        </tr>
+    </table>
+    <br>
+    <div id="controls">
+        <select id="dataset" onchange="loadDataset();"></select>
+        <label><input type="checkbox" id="showPeaks" onchange="draw();"> show peaks</label>
+        <label><input type="checkbox" id="hideHeater" onchange="updateStats(); draw();"> hide heater (L3)</label>
+    </div>
     <div id="chart"></div>
     <script src="plotly-gl3d-2.11.1.min.js"></script>
     <script>
@@ -91,14 +125,16 @@
         function showCurrent(d) {
             const net = d.power - d.powerProduction;
             const now = Date.now();
-            recent.push([now, net, d.powerL1, d.powerL2, d.powerL3]);
+            recent.push([now, d.powerL1, d.powerL2, d.powerL3]);
             while (recent[0][0] < now - 180000) recent.shift();
             document.getElementById("power").textContent = fmt(net);
-            document.getElementById("peakPhases").textContent = [2, 3, 4]
-                .map((i) => fmt(Math.max(...recent.map((r) => r[i]))))
-                .join(" / ");
-            document.getElementById("phases").textContent =
-                [d.powerL1, d.powerL2, d.powerL3].map(fmt).join(" / ");
+            [1, 2, 3].forEach((i) => {
+                document.getElementById("voltage" + i).textContent = d["voltagePhase" + i].toFixed(1);
+                document.getElementById("current" + i).textContent = d["currentL" + i].toFixed(2);
+                document.getElementById("power" + i).textContent = fmt(d["powerL" + i]);
+                document.getElementById("peak" + i).textContent =
+                    fmt(Math.max(...recent.map((r) => r[i])));
+            });
         }
 
         function connect() {
@@ -164,16 +200,13 @@
 
         function updateStats() {
             if (!rows.length) return;
-            // Net power: consumption minus production, 15 s per record.
-            const net = rows.map(netPower);
+            // Energy from 15 s records.
             const interval = 15;
             const toKwh = (values) => values.reduce((a, b) => a + b, 0) * interval / 3600 / 1000;
-            const kwh = toKwh(net);
-            document.getElementById("split").textContent =
-                toKwh(rows.map((r) => r._heater)).toFixed(2) + " / " + toKwh(rows.map((r) => r._motor)).toFixed(2);
-            document.getElementById("energy").textContent = kwh.toFixed(2);
-            document.getElementById("stats").textContent =
-                fmt(net.reduce((a, b) => a + b, 0) / net.length) + " / " + fmt(Math.max(...net));
+            document.getElementById("energy").textContent = toKwh(rows.map(netPower)).toFixed(2);
+            document.getElementById("energyLabel").textContent = hideHeater() ? "total without heater" : "total";
+            document.getElementById("energyHeater").textContent = toKwh(rows.map((r) => r._heater)).toFixed(2);
+            document.getElementById("energyMotor").textContent = toKwh(rows.map((r) => r._motor)).toFixed(2);
         }
 
         function seriesValue(r, key) {
@@ -216,8 +249,8 @@
             const layout = {
                 hovermode: "x unified",
                 font: { size: 14 },
-                margin: { t: 10, r: 10 },
-                legend: { orientation: "h", y: 1.08 },
+                margin: { t: 60, r: 10 },
+                legend: { orientation: "h", y: 1, yanchor: "bottom" },
                 xaxis: { automargin: true, type: "date" },
                 yaxis: { automargin: true, rangemode: "tozero", title: { text: "power [W]" } },
             };
