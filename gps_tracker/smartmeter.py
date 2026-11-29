@@ -2,12 +2,14 @@
 import argparse
 import json
 import logging
+import os
 import time
 import urllib.request
 
 import redis
 
 CHANNEL = "smart_meter"
+CONFIG_PATH = "/home/gpstracker/gps_config.json"
 PHASES = ("L1", "L2", "L3")
 
 
@@ -64,18 +66,28 @@ def build_report(reading):
 
 def main():
     parser = argparse.ArgumentParser(description="Shelly 3EM to Redis")
-    parser.add_argument("host", help="address of the Shelly device")
-    parser.add_argument("--generation", choices=READERS, default="1")
-    parser.add_argument("--interval", type=float, default=1.0)
+    parser.add_argument("host", nargs="?", help="address of the Shelly device")
+    parser.add_argument("--generation", choices=READERS)
+    parser.add_argument("--interval", type=float)
+    parser.add_argument("--config", default=CONFIG_PATH)
     args = parser.parse_args()
+    config = {}
+    if os.path.exists(args.config):
+        with open(args.config) as config_file:
+            config = json.load(config_file).get("smartmeter", {})
+    host = args.host or config.get("host")
+    if host is None:
+        parser.error(f"no host given and none found in {args.config}")
+    generation = args.generation or str(config.get("generation", "1"))
+    interval = args.interval or config.get("interval", 1.0)
     logging.basicConfig(level=logging.INFO)
-    read = READERS[args.generation]
+    read = READERS[generation]
     redis_connection = redis.Redis()
     available = True
     while True:
         t_start = time.time()
         try:
-            reading = read(args.host)
+            reading = read(host)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             reading = None
             error = repr(exc)
@@ -83,7 +95,7 @@ def main():
             error = "invalid reading"
         if reading is None:
             if available:
-                logging.warning("%s: %s", args.host, error)
+                logging.warning("%s: %s", host, error)
                 available = False
         else:
             available = True
@@ -91,7 +103,7 @@ def main():
             redis_connection.lpush(CHANNEL, report)
             redis_connection.ltrim(CHANNEL, 0, 30)
             redis_connection.publish(CHANNEL, report)
-        time.sleep(max(0, args.interval - (time.time() - t_start)))
+        time.sleep(max(0, interval - (time.time() - t_start)))
 
 
 if __name__ == "__main__":

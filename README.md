@@ -198,7 +198,13 @@ service records 15 s averages and peak power per phase to the Redis key
 `smartmeter:<hostname>:<YYYYMMDD>`; the data are available through the datasets
 API and on `/static/smartmeter.html`.
 
-Edit the Shelly address in `smartmeter.service`, then:
+Add the Shelly to `/home/gpstracker/gps_config.json` (`generation` is `"1"` or
+`"2_3em"`, `interval` in seconds is optional; a host given on the command line
+takes precedence):
+```
+"smartmeter": {"host": "192.168.0.110", "generation": "1"}
+```
+Then:
 ```
 sudo cp /home/gpstracker/GPSTracker/etc/systemd/system/smartmeter.service /etc/systemd/system/
 sudo cp /home/gpstracker/GPSTracker/etc/systemd/system/smartmeterlogger.service /etc/systemd/system/
