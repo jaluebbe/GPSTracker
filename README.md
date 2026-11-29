@@ -191,6 +191,26 @@ sudo cp /home/gpstracker/GPSTracker/etc/systemd/system/pressurelogger.service /e
 sudo systemctl enable pressurelogger.service
 ```
 
+### Smart meter (optional)
+A Shelly 3EM (generation 1, or Pro 3EM with `--generation 2_3em`) can be read
+once per second and published on the Redis channel `smart_meter`. A second
+service records 15 s averages and peak power per phase to the Redis key
+`smartmeter:<hostname>:<YYYYMMDD>`; the data are available through the datasets
+API and on `/static/smartmeter.html`.
+
+Add the Shelly to `/home/gpstracker/gps_config.json` (`generation` is `"1"` or
+`"2_3em"`, `interval` in seconds is optional; a host given on the command line
+takes precedence):
+```
+"smartmeter": {"host": "192.168.0.110", "generation": "1"}
+```
+Then:
+```
+sudo cp /home/gpstracker/GPSTracker/etc/systemd/system/smartmeter.service /etc/systemd/system/
+sudo cp /home/gpstracker/GPSTracker/etc/systemd/system/smartmeterlogger.service /etc/systemd/system/
+sudo systemctl enable --now smartmeter.service smartmeterlogger.service
+```
+
 ### Optional map and elevation data
 
 Only required for the offline map and GEBCO elevation profiles. If missing,
