@@ -1,0 +1,15 @@
+[Unit]
+Description=Smart meter reader
+After=redis-server.service
+
+[Service]
+Type=simple
+User=gpstracker
+Restart=on-failure
+RestartSec=5
+WorkingDirectory=/home/gpstracker/GPSTracker/gps_tracker
+# Address of the Shelly 3EM; add "--generation 2_3em" for a Shelly Pro 3EM.
+ExecStart=/home/gpstracker/GPSTracker/gps_tracker/smartmeter.py 192.168.0.110
+
+[Install]
+WantedBy=multi-user.target
