@@ -49,6 +49,11 @@ class RotationAnalysis:
         self.trip_start = None
         self.min_trip_speed = 1
         self.min_trip_duration = 120
+        # A trip ends only after the speed stayed low for this long (s).
+        self.trip_end_delay = 5
+        self.low_speed_since = None
+        self.low_speed_min_rpm = 0
+        self.trip_stop = None
         self.archive = False
         self.last_msg = None
         self.compass = Compass(self.old_compass_rotations)
@@ -72,17 +77,31 @@ class RotationAnalysis:
         self.compass.set_calibrated_yaw(data["yaw"])
 
         if self.on_trip:
-            trip_duration = data["i_utc"] - self.trip_start
+            trip_duration = timestamp - self.trip_start
 
         if self.rpm > self.min_trip_speed and not self.on_trip:
             self.on_trip = True
             self.trip_start = timestamp
             trip_duration = 0
-        elif self.rpm < self.min_trip_speed and self.on_trip:
-            self.on_trip = False
-            if trip_duration > self.min_trip_duration:
-                self.trips += 1
-            self.archive = True
+        elif self.on_trip and self.rpm < self.min_trip_speed:
+            if self.low_speed_since is None:
+                self.low_speed_since = timestamp
+                self.low_speed_min_rpm = self.rpm
+            self.low_speed_min_rpm = min(self.low_speed_min_rpm, self.rpm)
+            if timestamp - self.low_speed_since >= self.trip_end_delay:
+                self.on_trip = False
+                self.trip_stop = self.low_speed_since
+                self.low_speed_since = None
+                if self.trip_stop - self.trip_start > self.min_trip_duration:
+                    self.trips += 1
+                self.archive = True
+        elif self.low_speed_since is not None:
+            print(
+                f"speed dip at {self.low_speed_since:.1f} lasted "
+                f"{timestamp - self.low_speed_since:.1f} s, "
+                f"min {self.low_speed_min_rpm:.2f} rpm, trip continued"
+            )
+            self.low_speed_since = None
 
         if self.compass.rotations > self.old_compass_rotations + 1:
             self.redis_connection.set(
@@ -109,7 +128,7 @@ class RotationAnalysis:
 
         if self.archive:
             self.archive = False
-            msg["trip_stop"] = timestamp
+            msg["trip_stop"] = self.trip_stop
             key = f"rotation:{data['i_hostname']}:{time.strftime('%Y%m%d')}"
             for _key in ("rpm", "on_trip", "heading"):
                 msg.pop(_key, None)
