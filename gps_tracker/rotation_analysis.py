@@ -53,6 +53,11 @@ class RotationAnalysis:
         self.trip_end_delay = 5
         self.low_speed_since = None
         self.low_speed_min_rpm = 0
+        self.low_speed_min_gyro = None
+        self.low_speed_last = None
+        self.low_speed_max_gap = 0
+        self.dip_log_min_rpm = 0.5
+        self.dip_log_min_duration = 0.5
         self.trip_stop = None
         self.archive = False
         self.last_msg = None
@@ -68,6 +73,21 @@ class RotationAnalysis:
             return
         data = json.loads(item["data"])
         self.process_imu_data(data)
+
+    def _log_dip(self, timestamp):
+        duration = timestamp - self.low_speed_since
+        if (
+            self.low_speed_min_rpm >= self.dip_log_min_rpm
+            and duration < self.dip_log_min_duration
+        ):
+            return
+        gyro = ", ".join(f"{g:.4f}" for g in self.low_speed_min_gyro)
+        print(
+            f"speed dip at {self.low_speed_since:.1f} lasted "
+            f"{duration:.1f} s, min {self.low_speed_min_rpm:.2f} rpm, "
+            f"max sample gap {self.low_speed_max_gap:.2f} s, "
+            f"gyro at min [{gyro}], trip continued"
+        )
 
     def process_imu_data(self, data):
         trip_duration = 0
@@ -87,7 +107,16 @@ class RotationAnalysis:
             if self.low_speed_since is None:
                 self.low_speed_since = timestamp
                 self.low_speed_min_rpm = self.rpm
-            self.low_speed_min_rpm = min(self.low_speed_min_rpm, self.rpm)
+                self.low_speed_min_gyro = list(data["gyro"])
+                self.low_speed_last = timestamp
+                self.low_speed_max_gap = 0
+            self.low_speed_max_gap = max(
+                self.low_speed_max_gap, timestamp - self.low_speed_last
+            )
+            self.low_speed_last = timestamp
+            if self.rpm < self.low_speed_min_rpm:
+                self.low_speed_min_rpm = self.rpm
+                self.low_speed_min_gyro = list(data["gyro"])
             if timestamp - self.low_speed_since >= self.trip_end_delay:
                 self.on_trip = False
                 self.trip_stop = self.low_speed_since
@@ -96,11 +125,7 @@ class RotationAnalysis:
                     self.trips += 1
                 self.archive = True
         elif self.low_speed_since is not None:
-            print(
-                f"speed dip at {self.low_speed_since:.1f} lasted "
-                f"{timestamp - self.low_speed_since:.1f} s, "
-                f"min {self.low_speed_min_rpm:.2f} rpm, trip continued"
-            )
+            self._log_dip(timestamp)
             self.low_speed_since = None
 
         if self.compass.rotations > self.old_compass_rotations + 1:
