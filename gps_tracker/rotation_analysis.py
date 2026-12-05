@@ -49,6 +49,16 @@ class RotationAnalysis:
         self.trip_start = None
         self.min_trip_speed = 1
         self.min_trip_duration = 120
+        # A trip ends only after the speed stayed low for this long (s).
+        self.trip_end_delay = 5
+        self.low_speed_since = None
+        self.low_speed_min_rpm = 0
+        self.low_speed_min_gyro = None
+        self.low_speed_last = None
+        self.low_speed_max_gap = 0
+        self.dip_log_min_rpm = 0.5
+        self.dip_log_min_duration = 0.5
+        self.trip_stop = None
         self.archive = False
         self.last_msg = None
         self.compass = Compass(self.old_compass_rotations)
@@ -64,6 +74,21 @@ class RotationAnalysis:
         data = json.loads(item["data"])
         self.process_imu_data(data)
 
+    def _log_dip(self, timestamp):
+        duration = timestamp - self.low_speed_since
+        if (
+            self.low_speed_min_rpm >= self.dip_log_min_rpm
+            and duration < self.dip_log_min_duration
+        ):
+            return
+        gyro = ", ".join(f"{g:.4f}" for g in self.low_speed_min_gyro)
+        print(
+            f"speed dip at {self.low_speed_since:.1f} lasted "
+            f"{duration:.1f} s, min {self.low_speed_min_rpm:.2f} rpm, "
+            f"max sample gap {self.low_speed_max_gap:.2f} s, "
+            f"gyro at min [{gyro}], trip continued"
+        )
+
     def process_imu_data(self, data):
         trip_duration = 0
         angular_rate = data["gyro"][2]
@@ -72,17 +97,36 @@ class RotationAnalysis:
         self.compass.set_calibrated_yaw(data["yaw"])
 
         if self.on_trip:
-            trip_duration = data["i_utc"] - self.trip_start
+            trip_duration = timestamp - self.trip_start
 
         if self.rpm > self.min_trip_speed and not self.on_trip:
             self.on_trip = True
             self.trip_start = timestamp
             trip_duration = 0
-        elif self.rpm < self.min_trip_speed and self.on_trip:
-            self.on_trip = False
-            if trip_duration > self.min_trip_duration:
-                self.trips += 1
-            self.archive = True
+        elif self.on_trip and self.rpm < self.min_trip_speed:
+            if self.low_speed_since is None:
+                self.low_speed_since = timestamp
+                self.low_speed_min_rpm = self.rpm
+                self.low_speed_min_gyro = list(data["gyro"])
+                self.low_speed_last = timestamp
+                self.low_speed_max_gap = 0
+            self.low_speed_max_gap = max(
+                self.low_speed_max_gap, timestamp - self.low_speed_last
+            )
+            self.low_speed_last = timestamp
+            if self.rpm < self.low_speed_min_rpm:
+                self.low_speed_min_rpm = self.rpm
+                self.low_speed_min_gyro = list(data["gyro"])
+            if timestamp - self.low_speed_since >= self.trip_end_delay:
+                self.on_trip = False
+                self.trip_stop = self.low_speed_since
+                self.low_speed_since = None
+                if self.trip_stop - self.trip_start > self.min_trip_duration:
+                    self.trips += 1
+                self.archive = True
+        elif self.low_speed_since is not None:
+            self._log_dip(timestamp)
+            self.low_speed_since = None
 
         if self.compass.rotations > self.old_compass_rotations + 1:
             self.redis_connection.set(
@@ -109,7 +153,7 @@ class RotationAnalysis:
 
         if self.archive:
             self.archive = False
-            msg["trip_stop"] = timestamp
+            msg["trip_stop"] = self.trip_stop
             key = f"rotation:{data['i_hostname']}:{time.strftime('%Y%m%d')}"
             for _key in ("rpm", "on_trip", "heading"):
                 msg.pop(_key, None)
