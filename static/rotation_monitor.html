@@ -179,8 +179,7 @@
         var ws_rotation = undefined;
         var ws_smart_meter = undefined;
         var beeped = false;
-        var beepedRepeat = false;
-        var beepDuration = 0;
+        var lastBeepDuration = 0;
         const repeatAfter = 60;
         const spinTarget = document.getElementById('gyrCalibrationResult');
         var spinner = undefined;
@@ -241,13 +240,12 @@
                     if (soundOff.checked || isSoundPlaying) {
                     } else if (!beeped) {
                         beeped = true;
-                        beepDuration = message.trip_duration;
+                        lastBeepDuration = message.trip_duration;
                         playTripSong(message.trips);
                     } else if (
-                        !beepedRepeat &&
-                        message.trip_duration >= beepDuration + repeatAfter
+                        message.trip_duration >= lastBeepDuration + repeatAfter
                     ) {
-                        beepedRepeat = true;
+                        lastBeepDuration = message.trip_duration;
                         playTripSong(message.trips);
                     }
                 } else {
@@ -258,7 +256,6 @@
                 duration.innerHTML = "";
                 duration_cell.style.background = '';
                 beeped = false;
-                beepedRepeat = false;
             }
         }
 
